@@ -1,3 +1,9 @@
+from outlook_service import hent_bilag, slet_mail
+from cpr_service import find_cpr, kontroller_cpr
+from digitalpost_service import bestil_digital_post, bekraeft_digital_post
+from acadre_service import opret_acadre_sag, journaliser_dokumenter, afslut_acadre_sag
+from automation_server_client import WorkItemError
+from configuration import LIVE
 # ==========================================================
 # BINDENDE REGLER FOR AI: BEHANDEL OG STATEOMRÅDER
 # ==========================================================
@@ -89,7 +95,7 @@
 from q_haderslev_vbo.diverse.test_stop import test_stop
 
 
-async def behandel_page(item, session, page, test: bool = False):
+async def behandel_page(item, session, page, folder, test: bool = False):
     """
     VALGFRIT EKSEMPEL: FLERE VEJFILER (KUN TEKST)
     Brug kun dette mønster, når der er aftalt separate forløb.
@@ -195,14 +201,12 @@ async def behandel_page(item, session, page, test: bool = False):
 
     data = item.data
 
-    # ==========================================================
-    # 🧠 STATES
-    # ==========================================================
     class States:
-        SEND_BREV = "1.0 Brev sendt"
-        JOURNALISER_BREV = "1.5 Brev journaliseret"
-        AFSLUT_SAG = "2.0 Sag afsluttet"
-
+        BEKRAEFT_DIGITAL_POST = "1.0 Digital Post afsendt"
+        OPRET_ACADRE_SAG = "2.0 Acadre Sag oprettet"
+        JOURNALISER_DOKUMENTER = "3.0 Fil er importeret i Acadre Sag"
+        AFSLUT_ACADRE_SAG = "4.0 Sag er afsluttet"
+        SLET_MAIL = "5.0 Mail slettet"
     # ==========================================================
     # 🔁 HELPERS
     # ==========================================================
@@ -223,39 +227,94 @@ async def behandel_page(item, session, page, test: bool = False):
     def log_step(step, text):
         logger.info(f"[{step}] {text}")
 
-    # ==========================================================
-    step = "SEND_BREV"
-    # ==========================================================
-    state = getattr(States, step)
+    if not LIVE:
+        raise WorkItemError("UDK_LIVE=false. Ingen produktionshandlinger tilladt.")
+    box = data["box"]
+    files = []
 
-    if mangler_state(state, step):
-        if await test_stop("SEND_BREV", item, test=test):
-            log_step(step, "Start")
-            if INDSÆT Modul og funktion(item):
-                log_step(step, f'ID sat: {data["box"]["brev_sendt_id"]}')
-                update_item_data(data, item=item)
-                set_state(state)
+    # CPR og bilag er klargøring, ikke permanente states.
+    # Genhent kun bilag, når de stadig skal bruges.
+    if (mangler_state(States.BEKRAEFT_DIGITAL_POST, "BEKRAEFT_DIGITAL_POST")
+        or mangler_state(States.JOURNALISER_DOKUMENTER, "JOURNALISER_DOKUMENTER")):
+        if not box.get("cpr"):
+            if not await find_cpr(item):
+                raise WorkItemError("Manuel 1: CPR ikke entydigt")
+            if not await kontroller_cpr(item):
+                raise WorkItemError("Manuel 1: CPR findes ikke")
+        else:
+            if not await kontroller_cpr(item):
+                raise WorkItemError("Manuel 1: CPR findes ikke")
+        files = await hent_bilag(item, folder)
+        if not files:
+            raise WorkItemError("Manuel 2: Ingen PDF-bilag")
+        manifest = [{k: f[k] for k in ("id", "name", "sha256")} for f in files]
+        if box.get("bilag") and box["bilag"] != manifest:
+            raise WorkItemError("Bilag ændret siden første behandling")
+        update_item_data(data, item=item, box_updates={"bilag": manifest})
 
     # ==========================================================
-    step = "JOURNALISER_BREV"
+    step = "BEKRAEFT_DIGITAL_POST"
     # ==========================================================
     state = getattr(States, step)
 
     if mangler_state(state, step):
         log_step(step, "Start")
-        if INDSÆT_FILNAVN og FUNKTION(item):
-            log_step(step, f'ID sat: {data["box"]["journal_id"]}')
+        # Bestillings-ID gemmes i box, ikke som selvstændig state.
+        if not box.get("forsendelses_id"):
+            if not await bestil_digital_post(item, files):
+                raise WorkItemError("Digital Post ikke bestilt")
             update_item_data(data, item=item)
+        if await bekraeft_digital_post(item):
             set_state(state)
+        else:
+            return False
 
     # ==========================================================
-    step = "AFSLUT_SAG"
+    step = "OPRET_ACADRE_SAG"
     # ==========================================================
     state = getattr(States, step)
 
     if mangler_state(state, step):
         log_step(step, "Start")
-        if INDSÆT_FILNAVN og FUNKTION(item):
-            log_step(step, f'ID sat: {data["box"]["afslutnings_id"]}')
-            update_item_data(data, item=item)
+        if await opret_acadre_sag(item, session, page):
             set_state(state)
+        else:
+            raise WorkItemError('Manuel 3: Acadre-sag ikke oprettet')
+
+    # ==========================================================
+    step = "JOURNALISER_DOKUMENTER"
+    # ==========================================================
+    state = getattr(States, step)
+
+    if mangler_state(state, step):
+        log_step(step, "Start")
+        if await journaliser_dokumenter(item, session, page, files):
+            set_state(state)
+        else:
+            raise WorkItemError('Journalisering ikke gennemført')
+
+    # ==========================================================
+    step = "AFSLUT_ACADRE_SAG"
+    # ==========================================================
+    state = getattr(States, step)
+
+    if mangler_state(state, step):
+        log_step(step, "Start")
+        if await afslut_acadre_sag(item, session, page):
+            set_state(state)
+        else:
+            raise WorkItemError('Sag ikke afsluttet')
+
+    # ==========================================================
+    step = "SLET_MAIL"
+    # ==========================================================
+    state = getattr(States, step)
+
+    if mangler_state(state, step):
+        log_step(step, "Start")
+        if await slet_mail(item):
+            set_state(state)
+        else:
+            raise WorkItemError('Mail ikke flyttet')
+
+    return not mangler_state(States.SLET_MAIL, "SLET_MAIL")
