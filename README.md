@@ -181,7 +181,7 @@ Robotten importerer dokumenterne på den oprettede borgersag.
 | Dokumenttitel | Fil sendt til UDK |
 | Dokumenttype | U - Udgående |
 | Dokumentkategori | Andet - Andet |
-| Sagsbehandler | Lone Alvilda Hundevadt |
+| Sagsbehandler | Sagsbehandler navn |
 | Dokumentstatus | J - Journaliseret |
 | Adgangskode | BS - Borgersag |
 | Dokumentdato | Dags dato |
