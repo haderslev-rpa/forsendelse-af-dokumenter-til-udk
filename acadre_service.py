@@ -26,7 +26,9 @@ from configuration import (
     ACADRE_CASE_STATUS,
     ACADRE_CASE_CONTENT,
     ACADRE_CASE_SUBJECT_CODE,
+    ACADRE_CASE_SUBJECT_TEXT,
     ACADRE_CASE_FACET_CODE,
+    ACADRE_CASE_FACET_TEXT,
     ACADRE_CASE_ACCESS_CODE,
     ACADRE_CASE_RETENTION_CODE,
     ACADRE_CASE_RESPONSIBLE_EMPLOYEE,
@@ -38,14 +40,71 @@ from configuration import (
 
 
 # ==========================================================
+# START: hent_forsendelseskvittering
+# ==========================================================
+
+def hent_forsendelseskvittering(item) -> str:
+    """
+    Danner kvitteringsteksten til Acadres sagsindhold
+    ud fra den bekræftede Digital Post-forsendelse.
+    Erstatter den tidligere OneTooX-kvittering.
+    """
+
+    box = item.data["box"]
+    kvittering = box.get("digital_post_kvittering")
+
+    if not isinstance(kvittering, dict):
+        raise RuntimeError(
+            "Digital Post-kvittering mangler."
+        )
+
+    forsendelses_id = kvittering.get("forsendelses_id")
+    completed_at = kvittering.get("completed_at")
+
+    if not forsendelses_id:
+        raise RuntimeError(
+            "Digital Post-kvitteringen mangler forsendelses-ID."
+        )
+
+    if forsendelses_id != box.get("forsendelses_id"):
+        raise RuntimeError(
+            "Digital Post-kvitteringens ID matcher ikke bestillingen."
+        )
+
+    kvitteringstekst = (
+        f"Digital Post leveret. "
+        f"Forsendelses-ID: {forsendelses_id}"
+    )
+
+    if completed_at:
+        leveringstidspunkt = (
+            datetime.fromisoformat(completed_at)
+            .astimezone(ZoneInfo("Europe/Copenhagen"))
+            .strftime("%d-%m-%Y kl. %H:%M:%S")
+        )
+
+        kvitteringstekst += (
+            f". Leveringstidspunkt: {leveringstidspunkt}"
+        )
+
+    return kvitteringstekst
+
+# ==========================================================
+# SLUT: hent_forsendelseskvittering
+# ==========================================================
+
+# ==========================================================
 # START: opret_acadre_sag
 # ==========================================================
 
-async def opret_acadre_sag(item, session, page) -> bool:
+async def opret_acadre_sag(
+    item,
+    session,
+    page,
+) -> bool:
 
     box = item.data["box"]
 
-    # Genbrug allerede oprettet sag.
     if box.get("case_id"):
         return True
 
@@ -60,12 +119,17 @@ async def opret_acadre_sag(item, session, page) -> bool:
             "Kontrollér Acadre inden genkørsel."
         )
 
+    kvittering = hent_forsendelseskvittering(item)
+
+    case_content = (
+        ACADRE_CASE_CONTENT
+        + kvittering
+    )
+
     await launch_acadre(
         page=page,
         session=session,
     )
-
-    # Find teknisk ID på sagsansvarlig.
 
     user = await get_user_by_display_name(
         page=page,
@@ -74,13 +138,6 @@ async def opret_acadre_sag(item, session, page) -> bool:
     )
 
     employee_id = user["id"]
-
-    dags_dato = datetime.now(
-        ZoneInfo("Europe/Copenhagen")
-    ).strftime("%d-%m-%Y")
-
-    # Registrér at en rigtig sagsoprettelse påbegyndes.
-    # Forhindrer blind genkørsel ved et uafklaret API-svar.
 
     if LIVE:
 
@@ -94,28 +151,50 @@ async def opret_acadre_sag(item, session, page) -> bool:
     result = await create_citizen_case_via_api(
         page=page,
         cpr=box["cpr"],
-        case_content=ACADRE_CASE_CONTENT,
-        case_date=dags_dato,
+        case_content=case_content,
+
+        case_date=None,
+
         subject_code=ACADRE_CASE_SUBJECT_CODE,
         facet_code=ACADRE_CASE_FACET_CODE,
+
         responsible_employee_id=employee_id,
         responsible_unit_id=ACADRE_CASE_RESPONSIBLE_UNIT_ID,
+
         public_access_value=ACADRE_CASE_PUBLIC_ACCESS_VALUE,
         retention_code=ACADRE_CASE_RETENTION_CODE,
         access_code=ACADRE_CASE_ACCESS_CODE,
         case_status=ACADRE_CASE_STATUS,
-        responsible_employee_text=ACADRE_CASE_RESPONSIBLE_EMPLOYEE,
-        responsible_unit_text=ACADRE_CASE_RESPONSIBLE_UNIT_NAME,
-        facet_display_text="G01 - Generelle sager",
+
+        subject_display_text=ACADRE_CASE_SUBJECT_TEXT,
+        facet_display_text=ACADRE_CASE_FACET_TEXT,
+
+        responsible_employee_text=(
+            ACADRE_CASE_RESPONSIBLE_EMPLOYEE
+        ),
+
+        responsible_unit_text=(
+            ACADRE_CASE_RESPONSIBLE_UNIT_NAME
+        ),
+
         timeout_ms=ACADRE_CASE_TIMEOUT_MS,
+
         dry_run=not LIVE,
     )
 
     if not result.get("success"):
 
         if LIVE and result.get("created") is False:
-            box.pop("acadre_creation_started", None)
-            update_item_data(item.data, item=item)
+
+            box.pop(
+                "acadre_creation_started",
+                None,
+            )
+
+            update_item_data(
+                item.data,
+                item=item,
+            )
 
         raise RuntimeError(
             "Borgersagsoprettelsen kunne ikke gennemføres."
@@ -125,6 +204,8 @@ async def opret_acadre_sag(item, session, page) -> bool:
 
         print("DRY RUN: Borgersagen er kontrolleret.")
         print("Sagen er ikke gemt.")
+        print("Sagsindhold:", case_content)
+
         print(
             "Slettekode:",
             result.get("deletion_code"),
@@ -144,7 +225,10 @@ async def opret_acadre_sag(item, session, page) -> bool:
     box["case_id"] = result["case_id"]
     box["case_url"] = result["case_url"]
 
-    box.pop("acadre_creation_started", None)
+    box.pop(
+        "acadre_creation_started",
+        None,
+    )
 
     update_item_data(
         item.data,
