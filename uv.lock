@@ -638,7 +638,7 @@ wheels = [
 [[package]]
 name = "q-acadre"
 version = "0.1.0"
-source = { git = "https://github.com/haderslev-rpa/q-acadre.git?branch=main#20a7a41f47f1606912709a0ec44a10d8483df832" }
+source = { git = "https://github.com/haderslev-rpa/q-acadre.git?branch=main#86d006e17ba177fb3a83c005c7c1593aa80b9853" }
 dependencies = [
     { name = "automation-server-client" },
     { name = "playwright" },
