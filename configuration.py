@@ -17,6 +17,8 @@ MAILBOX = "udkskanning@haderslev.dk"
 MAIL_FOLDER = "inbox"
 DELETED_FOLDER = "deleteditems"
 
+BORGERGUIDE_MAIL = "borgerguide@haderslev.dk"
+
 ATTACHMENT_RETRIES = 5
 ATTACHMENT_RETRY_SECONDS = 5
 

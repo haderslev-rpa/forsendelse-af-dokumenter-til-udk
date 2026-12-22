@@ -1,6 +1,7 @@
 from outlook_service import (
     hent_bilag,
     slet_mail,
+    videresend_mail_til_borgerguide,
 )
 
 from cpr_service import (
@@ -36,14 +37,17 @@ async def behandel_page(
     folder,
     test: bool = False,
 ):
+
     """
     Behandler ét work item fra UDK-køen.
 
-    Processen gennemføres i fem stateområder.
+    Gyldigt CPR:
+        Digital Post, Acadre og mailsletning.
+
+    Manglende eller ugyldigt CPR:
+        Videresendelse til Borgerguide og mailsletning.
 
     Allerede gennemførte stateområder springes over.
-
-    Digital Post afventes ikke efter bekræftet bestilling.
     """
 
     from q_haderslev_vbo.automation_server.ats_update_item_data import (
@@ -84,6 +88,10 @@ async def behandel_page(
 
         SLET_MAIL = (
             "5.0 Mail slettet"
+        )
+
+        VIDERESEND_MAIL = (
+            "Mail videresendt til Borgerguide"
         )
 
     # ==========================================================
@@ -142,13 +150,117 @@ async def behandel_page(
     files = []
 
     # ==========================================================
-    # KLARGØRING
+    # KLARGØRING OG CPR-KONTROL
     # ==========================================================
-    #
-    # CPR og bilag er klargøring og ikke permanente states.
-    #
-    # Bilag hentes kun, hvis de stadig skal bruges til
-    # Digital Post eller journalisering.
+
+    borgerguide_aarsag = box.get(
+        "borgerguide_aarsag"
+    )
+
+    if (
+        not borgerguide_aarsag
+        and mangler_state(
+            States.VIDERESEND_MAIL,
+            "VIDERESEND_MAIL",
+        )
+        and mangler_state(
+            States.BESTIL_DIGITAL_POST,
+            "BESTIL_DIGITAL_POST",
+        )
+    ):
+
+        if not box.get("cpr"):
+
+            if not await find_cpr(item):
+
+                borgerguide_aarsag = (
+                    "Der kunne ikke findes et entydigt "
+                    "CPR-nummer i mailens brødtekst."
+                )
+
+        if not borgerguide_aarsag:
+
+            if not await kontroller_cpr(item):
+
+                borgerguide_aarsag = (
+                    "CPR-nummeret kunne ikke findes "
+                    "i Datafordeler."
+                )
+
+        if borgerguide_aarsag:
+
+            update_item_data(
+                data,
+                item=item,
+                box_updates={
+                    "borgerguide_aarsag": borgerguide_aarsag,
+                },
+            )
+
+    # ==========================================================
+    # ALTERNATIVT FLOW:
+    # MANGLENDE ELLER UGYLDIGT CPR
+    # ==========================================================
+
+    if (
+        borgerguide_aarsag
+        or not mangler_state(
+            States.VIDERESEND_MAIL,
+            "VIDERESEND_MAIL",
+        )
+    ):
+
+        # ======================================================
+        step = "VIDERESEND_MAIL"
+        # ======================================================
+        state = getattr(States, step)
+
+        if mangler_state(state, step):
+
+            log_step(step, "Start")
+
+            if await videresend_mail_til_borgerguide(
+                item,
+                borgerguide_aarsag,
+            ):
+
+                set_state(state)
+
+            else:
+
+                raise WorkItemError(
+                    "Mail kunne ikke videresendes "
+                    "til Borgerguide."
+                )
+
+        # ======================================================
+        step = "SLET_MAIL"
+        # ======================================================
+        state = getattr(States, step)
+
+        if mangler_state(state, step):
+
+            log_step(step, "Start")
+
+            if await slet_mail(item):
+
+                set_state(state)
+
+            else:
+
+                raise WorkItemError(
+                    "Mail ikke flyttet"
+                )
+
+        # Afslut item uden Digital Post og Acadre.
+
+        return not mangler_state(
+            States.SLET_MAIL,
+            "SLET_MAIL",
+        )
+
+    # ==========================================================
+    # NORMALT UDK-FLOW: KLARGØR BILAG
     # ==========================================================
 
     if (
@@ -162,36 +274,6 @@ async def behandel_page(
         )
     ):
 
-        # ------------------------------------------------------
-        # FIND OG KONTROLLÉR CPR
-        # ------------------------------------------------------
-
-        if not box.get("cpr"):
-
-            if not await find_cpr(item):
-
-                raise WorkItemError(
-                    "Manuel 1: CPR ikke entydigt"
-                )
-
-            if not await kontroller_cpr(item):
-
-                raise WorkItemError(
-                    "Manuel 1: CPR findes ikke"
-                )
-
-        else:
-
-            if not await kontroller_cpr(item):
-
-                raise WorkItemError(
-                    "Manuel 1: CPR findes ikke"
-                )
-
-        # ------------------------------------------------------
-        # HENT PDF-BILAG
-        # ------------------------------------------------------
-
         files = await hent_bilag(
             item,
             folder,
@@ -202,10 +284,6 @@ async def behandel_page(
             raise WorkItemError(
                 "Manuel 2: Ingen PDF-bilag"
             )
-
-        # ------------------------------------------------------
-        # KONTROLLÉR AT BILAG IKKE ER ÆNDRET
-        # ------------------------------------------------------
 
         manifest = [
             {
@@ -244,12 +322,6 @@ async def behandel_page(
     if mangler_state(state, step):
 
         log_step(step, "Start")
-
-        # Bestillingen er gennemført, når dokumenterne
-        # er uploadet til SharePoint, og itemet er
-        # oprettet i Digital Post-køen.
-        #
-        # Den faktiske levering afventes ikke.
 
         if await bestil_digital_post(
             item,
