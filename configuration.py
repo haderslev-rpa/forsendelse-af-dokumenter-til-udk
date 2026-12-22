@@ -1,5 +1,4 @@
 import os
-
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -41,18 +40,14 @@ MAIN_DOCUMENT_PATH = (
 # ------------------------------------------------------------
 
 UDK_CVR = "33236239"
-
 SUBJECT = "Bedes videresendes til Udbetaling Danmark"
-
 DIGITAL_POST_QUEUE_ID = 13
-DEFER_MINUTES = 10
 
 # ------------------------------------------------------------
 # ACADRE
 # ------------------------------------------------------------
 
 ACADRE_CREDENTIAL_NAME = "DIRXFRI"
-
 ACADRE_CASE_TYPE = "BGSAG"
 ACADRE_OWNER = "Divadt"
 ACADRE_UNIT = "Borgerservice"
@@ -68,7 +63,6 @@ ACADRE_RETENTION = "Kasseres efter 5 år"
 ACADRE_DOCUMENT_TITLE = "Fil sendt til UDK"
 ACADRE_DOCUMENT_CASEWORKER = "Lone Alvilda Hundevadt"
 ACADRE_DOCUMENT_CATEGORY = "Andet - Andet"
-
 ACADRE_PUBLIC_ACCESS_VALUE = "3"
 
 # ------------------------------------------------------------
@@ -106,9 +100,11 @@ ACADRE_CASE_TIMEOUT_MS = 120_000
 # ------------------------------------------------------------
 # PRODUKTION / TEST
 # ------------------------------------------------------------
+
 LIVE = True
 
 # ------------------------------------------------------------
 # LOGGING
 # ------------------------------------------------------------
+
 DETAILED_LOGGING = False

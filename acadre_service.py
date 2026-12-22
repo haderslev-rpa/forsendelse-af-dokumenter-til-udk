@@ -46,45 +46,66 @@ from configuration import (
 def hent_forsendelseskvittering(item) -> str:
     """
     Danner kvitteringsteksten til Acadres sagsindhold
-    ud fra den bekræftede Digital Post-forsendelse.
-    Erstatter den tidligere OneTooX-kvittering.
+    ud fra den bekræftede Digital Post-bestilling.
+
+    Dokumenterne er uploadet til SharePoint, og
+    bestillingen er oprettet i Digital Post-køen.
+
+    Den faktiske levering afventes ikke.
     """
 
     box = item.data["box"]
+
     kvittering = box.get("digital_post_kvittering")
 
     if not isinstance(kvittering, dict):
+
         raise RuntimeError(
             "Digital Post-kvittering mangler."
         )
 
-    forsendelses_id = kvittering.get("forsendelses_id")
-    completed_at = kvittering.get("completed_at")
+    forsendelses_id = kvittering.get(
+        "forsendelses_id"
+    )
+
+    bestilt_at = kvittering.get(
+        "bestilt_at"
+    )
 
     if not forsendelses_id:
+
         raise RuntimeError(
-            "Digital Post-kvitteringen mangler forsendelses-ID."
+            "Digital Post-kvitteringen mangler "
+            "forsendelses-ID."
         )
 
     if forsendelses_id != box.get("forsendelses_id"):
+
         raise RuntimeError(
-            "Digital Post-kvitteringens ID matcher ikke bestillingen."
+            "Digital Post-kvitteringens ID "
+            "matcher ikke bestillingen."
         )
 
     kvitteringstekst = (
-        f"Digital Post leveret. "
+        f"Digital Post bestilt. "
         f"Forsendelses-ID: {forsendelses_id}"
     )
 
-    if completed_at:
-        leveringstidspunkt = (
-            datetime.fromisoformat(completed_at)
-            .astimezone(ZoneInfo("Europe/Copenhagen"))
-            .strftime("%d-%m-%Y kl. %H:%M:%S")
+    if bestilt_at:
+
+        bestillingstidspunkt = (
+            datetime.fromisoformat(bestilt_at)
+            .astimezone(
+                ZoneInfo("Europe/Copenhagen")
+            )
+            .strftime(
+                "%d-%m-%Y kl. %H:%M:%S"
+            )
         )
 
         kvitteringstekst += (
-            f". Leveringstidspunkt: {leveringstidspunkt}"
+            f". Bestillingstidspunkt: "
+            f"{bestillingstidspunkt}"
         )
 
     return kvitteringstekst
@@ -92,6 +113,7 @@ def hent_forsendelseskvittering(item) -> str:
 # ==========================================================
 # SLUT: hent_forsendelseskvittering
 # ==========================================================
+
 
 # ==========================================================
 # START: opret_acadre_sag
@@ -105,19 +127,27 @@ async def opret_acadre_sag(
 
     box = item.data["box"]
 
+    # Genbrug allerede oprettet sag.
     if box.get("case_id"):
+
         return True
 
     if not ACADRE_CASE_PUBLIC_ACCESS_VALUE:
+
         raise RuntimeError(
             "Aktindsigtsværdi for borgersagen mangler."
         )
 
     if box.get("acadre_creation_started"):
+
         raise RuntimeError(
             "Tidligere sagsoprettelse er uafklaret. "
             "Kontrollér Acadre inden genkørsel."
         )
+
+    # ------------------------------------------------------
+    # SAGSINDHOLD
+    # ------------------------------------------------------
 
     kvittering = hent_forsendelseskvittering(item)
 
@@ -131,6 +161,10 @@ async def opret_acadre_sag(
         session=session,
     )
 
+    # ------------------------------------------------------
+    # SAGSANSVARLIG
+    # ------------------------------------------------------
+
     user = await get_user_by_display_name(
         page=page,
         display_name=ACADRE_CASE_RESPONSIBLE_EMPLOYEE,
@@ -138,6 +172,10 @@ async def opret_acadre_sag(
     )
 
     employee_id = user["id"]
+
+    # ------------------------------------------------------
+    # BESKYT MOD DOBBELTOPRETTELSE
+    # ------------------------------------------------------
 
     if LIVE:
 
@@ -148,39 +186,38 @@ async def opret_acadre_sag(
             item=item,
         )
 
+    # ------------------------------------------------------
+    # OPRET BORGERSAG VIA API
+    # ------------------------------------------------------
+
     result = await create_citizen_case_via_api(
         page=page,
         cpr=box["cpr"],
         case_content=case_content,
-
         case_date=None,
-
         subject_code=ACADRE_CASE_SUBJECT_CODE,
         facet_code=ACADRE_CASE_FACET_CODE,
-
         responsible_employee_id=employee_id,
         responsible_unit_id=ACADRE_CASE_RESPONSIBLE_UNIT_ID,
-
         public_access_value=ACADRE_CASE_PUBLIC_ACCESS_VALUE,
         retention_code=ACADRE_CASE_RETENTION_CODE,
         access_code=ACADRE_CASE_ACCESS_CODE,
         case_status=ACADRE_CASE_STATUS,
-
         subject_display_text=ACADRE_CASE_SUBJECT_TEXT,
         facet_display_text=ACADRE_CASE_FACET_TEXT,
-
         responsible_employee_text=(
             ACADRE_CASE_RESPONSIBLE_EMPLOYEE
         ),
-
         responsible_unit_text=(
             ACADRE_CASE_RESPONSIBLE_UNIT_NAME
         ),
-
         timeout_ms=ACADRE_CASE_TIMEOUT_MS,
-
         dry_run=not LIVE,
     )
+
+    # ------------------------------------------------------
+    # KONTROLLÉR RESULTAT
+    # ------------------------------------------------------
 
     if not result.get("success"):
 
@@ -200,6 +237,10 @@ async def opret_acadre_sag(
             "Borgersagsoprettelsen kunne ikke gennemføres."
         )
 
+    # ------------------------------------------------------
+    # DRY RUN
+    # ------------------------------------------------------
+
     if not LIVE:
 
         print("DRY RUN: Borgersagen er kontrolleret.")
@@ -213,14 +254,23 @@ async def opret_acadre_sag(
 
         return False
 
+    # ------------------------------------------------------
+    # BEKRÆFT SAGSOPRETTELSE
+    # ------------------------------------------------------
+
     if (
         result.get("created") is not True
         or not result.get("case_id")
         or not result.get("case_url")
     ):
+
         raise RuntimeError(
             "Acadre har ikke bekræftet sagsoprettelsen."
         )
+
+    # ------------------------------------------------------
+    # GEM SAGSOPLYSNINGER I BOX
+    # ------------------------------------------------------
 
     box["case_id"] = result["case_id"]
     box["case_url"] = result["case_url"]
@@ -236,7 +286,6 @@ async def opret_acadre_sag(
     )
 
     return True
-
 
 # ==========================================================
 # SLUT: opret_acadre_sag
@@ -257,9 +306,14 @@ async def journaliser_dokumenter(
     box = item.data["box"]
 
     if not LIVE:
+
         return False
 
-    if not box.get("case_id") or not ACADRE_PUBLIC_ACCESS_VALUE:
+    if (
+        not box.get("case_id")
+        or not ACADRE_PUBLIC_ACCESS_VALUE
+    ):
+
         raise RuntimeError(
             "Acadre case_id eller aktindsigtsværdi mangler."
         )
@@ -268,6 +322,10 @@ async def journaliser_dokumenter(
         page=page,
         session=session,
     )
+
+    # ------------------------------------------------------
+    # DUBLETBESKYTTELSE
+    # ------------------------------------------------------
 
     journal = box.setdefault(
         "journaliserede_bilag",
@@ -278,14 +336,22 @@ async def journaliser_dokumenter(
         ZoneInfo("Europe/Copenhagen")
     ).strftime("%d-%m-%Y")
 
+    # ------------------------------------------------------
+    # IMPORTÉR ALLE PDF-BILAG
+    # ------------------------------------------------------
+
     for f in files:
 
         key = f["id"]
 
+        # Allerede journaliserede bilag springes over.
         if journal.get(key, {}).get("document_id"):
+
             continue
 
+        # Undgå dubletter ved uafklaret dokumentimport.
         if journal.get(key):
+
             raise RuntimeError(
                 "Uafklaret dokumentimport; "
                 "kontrollér Acadre før retry."
@@ -299,6 +365,10 @@ async def journaliser_dokumenter(
             item.data,
             item=item,
         )
+
+        # --------------------------------------------------
+        # IMPORTÉR DOKUMENT
+        # --------------------------------------------------
 
         result = await upload_document_to_case(
             page=page,
@@ -317,13 +387,22 @@ async def journaliser_dokumenter(
             access_code=ACADRE_CASE_ACCESS_CODE,
         )
 
+        # --------------------------------------------------
+        # BEKRÆFT DOKUMENTIMPORT
+        # --------------------------------------------------
+
         if (
             not result.get("document_id")
             or not result.get("document_url")
         ):
+
             raise RuntimeError(
                 "Journalisering ikke bekræftet."
             )
+
+        # --------------------------------------------------
+        # GEM DOKUMENTKVITTERING
+        # --------------------------------------------------
 
         journal[key] = {
             "document_id": result["document_id"],
@@ -336,7 +415,6 @@ async def journaliser_dokumenter(
         )
 
     return True
-
 
 # ==========================================================
 # SLUT: journaliser_dokumenter
@@ -354,6 +432,7 @@ async def afslut_acadre_sag(
 ) -> bool:
 
     if not LIVE:
+
         return False
 
     box = item.data["box"]
@@ -363,17 +442,24 @@ async def afslut_acadre_sag(
         session=session,
     )
 
+    # ------------------------------------------------------
+    # AFSLUT SAG VIA API
+    # ------------------------------------------------------
+
     result = await change_case_status(
         page=page,
         case_id=box["case_id"],
         status="A",
     )
 
+    # ------------------------------------------------------
+    # BEKRÆFT AFSLUTNING
+    # ------------------------------------------------------
+
     return (
         result.get("success") is True
         and result.get("status") == "A"
     )
-
 
 # ==========================================================
 # SLUT: afslut_acadre_sag
